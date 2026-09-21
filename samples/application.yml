@@ -1,0 +1,46 @@
+server:
+  port: 8080
+
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+
+spring:
+  application:
+    name: aegis-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      timeout: 500ms
+
+aegis:
+  jwt:
+    secret: ${JWT_SECRET}
+    issuer: aegis-auth
+  rate-limit:
+    requests-per-minute: 120
+    burst-capacity: 40
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      payments:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 3
+  timelimiter:
+    instances:
+      payments:
+        timeoutDuration: 2s
+  retry:
+    instances:
+      payments:
+        maxAttempts: 3
+        waitDuration: 200ms
+        enableExponentialBackoff: true

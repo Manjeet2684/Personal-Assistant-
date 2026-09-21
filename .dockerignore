@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/
+.verify-data/
+.smoke-data/
+*.log
+web/node_modules/
+web/dist/
+app/static/
+.git/
+tests/

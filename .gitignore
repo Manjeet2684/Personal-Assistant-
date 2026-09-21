@@ -1,0 +1,17 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/
+web/node_modules/
+web/dist/
+app/static/
+.DS_Store
+
+# verification / smoke artifacts
+.verify-data/
+.verify-server.log
+.smoke-real-data/
+*.log

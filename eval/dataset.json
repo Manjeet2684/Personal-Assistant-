@@ -1,0 +1,78 @@
+{
+  "corpus": "samples",
+  "description": "Frozen retrieval evaluation set. Questions 1-8 must retrieve their expected source; questions 9-10 have no answer in the corpus and must trigger the insufficient-evidence path.",
+  "items": [
+    {
+      "id": "port",
+      "question": "What port does AEGIS expose?",
+      "expected_files": ["README.md"],
+      "must_hit": true
+    },
+    {
+      "id": "circuit-open",
+      "question": "What happens when the circuit breaker opens?",
+      "expected_files": ["architecture.md"],
+      "must_hit": true
+    },
+    {
+      "id": "payment-role",
+      "question": "Which role can create payments?",
+      "expected_files": ["security.md"],
+      "must_hit": true
+    },
+    {
+      "id": "jwt-location",
+      "question": "Where is JWT validation implemented?",
+      "expected_files": ["AegisGatewayFilter.java"],
+      "must_hit": true
+    },
+    {
+      "id": "failure-threshold",
+      "question": "What is the resilience4j failureRateThreshold setting?",
+      "expected_files": ["application.yml"],
+      "must_hit": true
+    },
+    {
+      "id": "redis-down",
+      "question": "What happens when Redis becomes unavailable?",
+      "expected_files": ["architecture.md"],
+      "must_hit": true
+    },
+    {
+      "id": "rate-limiter-class",
+      "question": "Which class handles rate limiting?",
+      "expected_files": ["AegisGatewayFilter.java"],
+      "must_hit": true
+    },
+    {
+      "id": "timeout-code",
+      "question": "Which HTTP status is returned after a gateway timeout?",
+      "expected_files": ["architecture.md"],
+      "must_hit": true
+    },
+    {
+      "id": "retry-config-multi",
+      "question": "How are downstream retries configured and what is the wait duration?",
+      "expected_files": ["application.yml", "architecture.md"],
+      "must_hit": true
+    },
+    {
+      "id": "migrations",
+      "question": "What database migration framework does this project use?",
+      "expected_files": [],
+      "must_hit": false
+    },
+    {
+      "id": "sourdough",
+      "question": "What is the hydration ratio for a sourdough starter?",
+      "expected_files": [],
+      "must_hit": false
+    },
+    {
+      "id": "kafka",
+      "question": "Which Kafka topics does the payment consumer subscribe to?",
+      "expected_files": [],
+      "must_hit": false
+    }
+  ]
+}

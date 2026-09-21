@@ -1,0 +1,19 @@
+services:
+  personal-assistant:
+    build: .
+    # Bound to loopback: this is a single-user tool with no authentication and
+    # must not be exposed to the network.
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /srv/data
+      PA_HOST: 0.0.0.0
+    volumes:
+      - ./data:/srv/data
+      - model-cache:/srv/models
+    restart: unless-stopped
+
+volumes:
+  model-cache:
