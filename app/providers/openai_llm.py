@@ -5,6 +5,14 @@ from app.providers.base import ProviderError
 
 logger = logging.getLogger(__name__)
 
+# Keep provider calls bounded. The SDK performs at most one retry for
+# transient failures; application-level chat orchestration remains unchanged.
+_REQUEST_TIMEOUT_SECONDS = 30.0
+_MAX_RETRIES = 1
+_SAFE_PROVIDER_ERROR = (
+    "LLM provider request failed. Check provider availability and configuration."
+)
+
 
 class OpenAILLMProvider:
     name = "openai"
@@ -30,7 +38,12 @@ class OpenAILLMProvider:
                 from openai import AsyncOpenAI
             except ImportError as exc:
                 raise ProviderError("openai package is not installed.") from exc
-            self._client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+            self._client = AsyncOpenAI(
+                api_key=self.api_key,
+                base_url=self.base_url,
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+                max_retries=_MAX_RETRIES,
+            )
         return self._client
 
     async def complete(self, *, system: str, user: str) -> LLMResult:
@@ -45,8 +58,10 @@ class OpenAILLMProvider:
                 ],
             )
         except Exception as exc:  # noqa: BLE001
+            # Log only the exception class. Upstream messages may contain URLs,
+            # request fragments, or credentials and must not reach API clients.
             logger.warning("llm call failed: %s", type(exc).__name__)
-            raise ProviderError(f"LLM request failed: {exc}") from exc
+            raise ProviderError(_SAFE_PROVIDER_ERROR) from exc
 
         usage = getattr(response, "usage", None)
         return LLMResult(

@@ -54,8 +54,7 @@ cd web; npm install; npm run build; cd ..
 Or just run `.\scripts\run.ps1`, which builds the UI if needed and starts the
 server. Open <http://127.0.0.1:8000>.
 
-The first question or upload downloads the embedding model (~80 MB) once. After
-that the app works offline apart from the LLM call.
+The embedding model is downloaded on first use (about 80 MB for the default model) and cached locally. Search and indexing then use local inference. Chat still contacts the configured LLM endpoint unless you configure a local OpenAI-compatible endpoint.
 
 ### Docker
 
@@ -134,8 +133,7 @@ FastAPI  ──  ingest ── parsers ── chunkers ── embeddings (local 
   LLM provider  ← question + retrieved chunks only
 ```
 
-One process, one SQLite file, no external services. Typical steady-state memory
-is 400-700 MB, most of it the embedding model.
+One application process and one SQLite database; no separate database, queue, or vector-database service is required. Local ONNX inference handles embeddings. Chat can use an external LLM endpoint (OpenAI by default), or a local OpenAI-compatible endpoint. Memory use depends on the embedding model, runtime, corpus, and host machine; measure it on the target machine rather than relying on a fixed estimate.
 
 ### Why SQLite instead of a vector database
 
@@ -152,13 +150,14 @@ app/
   api/          health, spaces, documents, search, chat
   ingest/       service, parsers/, chunkers/, hashing
   retrieve/     hybrid (RRF), lexical coverage, grounding gate
-  generate/     prompts, citations, chat orchestration
+  generate/     prompts, citation mapping/evaluation, answer-support and refusal checks
   providers/    LLMProvider / EmbeddingProvider + openai, fastembed, fake
   store.py      all SQLite access
   state.py      composition root
 web/            React UI (built into app/static)
-eval/           frozen retrieval evaluation set
-scripts/        verify.py, eval_retrieval.py, run.ps1
+eval/           frozen retrieval evaluation dataset and sample corpus
+scripts/        verify.py, eval_retrieval.py, eval_refusals.py, benchmark.py,
+                benchmark_onnx.py, run.ps1
 samples/        demo knowledge base
 ```
 
@@ -190,20 +189,29 @@ hallucination.
 ## Testing, evaluation, verification
 
 ```powershell
-.\.venv\Scripts\python -m pytest              # 68 tests, no network
+.\.venv\Scripts\python -m pytest              # deterministic automated test suite, no network
 .\.venv\Scripts\python scripts\verify.py      # 39 end-to-end checks
 .\.venv\Scripts\python scripts\eval_retrieval.py        # real embedding model
 .\.venv\Scripts\python scripts\eval_retrieval.py --fake # offline
 ```
 
-Tests and verification use deterministic fake providers, so **no LLM is ever
-called** and nothing costs money. `verify.py` starts a real uvicorn process and
-drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete,
-reject malformed input, and treat an injected document as data.
+
+Real local ONNX performance is measured separately (this downloads the configured model on first use):
+
+```powershell
+.\.venv\Scripts\python scripts\benchmark_onnx.py --iterations 30 --batch-size 16
+```
+
+The ONNX benchmark reports model-load time, first-query inference, steady-state query embedding, passage-batch latency and throughput, per-file ingestion/indexing, and warm hybrid-retrieval latency. It uses the actual FastEmbed model on the machine running the command; it is intentionally not part of CI because CI should remain deterministic and should not download/cache a large model. The ordinary `benchmark.py` remains the fast fake-provider microbenchmark.
+The automated test suite, offline retrieval evaluation, refusal evaluation, synthetic benchmark, and HTTP verification use deterministic fake providers, so **no live LLM API calls are made**. The synthetic benchmark also uses fake embeddings; it reports local application/SQLite overhead only, not real-model performance. `verify.py` starts a real uvicorn process and drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete, reject malformed input, and treat an injected document as data.
+
+`app/generate/answer_support.py` provides a lexical answer-term coverage metric for offline analysis. It is a transparent proxy, **not** semantic entailment or a runtime safety gate: paraphrases may score poorly, and copied terms may score well without being supported logically. `app/generate/citation_eval.py` checks citation-ID validity and expected-source coverage; it does not prove that the cited passage supports the adjacent claim. Refusal evaluation checks evidence-gate behaviour, the standard refusal, absence of sources, and zero LLM calls for the frozen no-answer questions; it does not evaluate the semantic truth of generated answers.
 
 `eval/dataset.json` is a frozen set of 12 questions over `samples/`: 9 with a
-known source and 3 with no answer in the corpus. Current results with
-`bge-small-en-v1.5`:
+known source and 3 with no answer in the corpus. The metrics below are the
+recorded reference results from the original evaluation run with
+`bge-small-en-v1.5`; they are historical, not a claim that every later code
+revision has been re-benchmarked:
 
 | Metric | Value |
 | --- | --- |
@@ -212,9 +220,7 @@ known source and 3 with no answer in the corpus. Current results with
 | source recall | 0.94 |
 | refusal on unanswerable questions | 3/3 |
 
-The similarity floor was calibrated from this run: unanswerable questions peaked
-at cosine 0.586, so the floor for `bge` models is 0.62. Override it with
-`COSINE_MIN` if your corpus behaves differently.
+The similarity floor was calibrated from this historical run: unanswerable questions peaked at cosine 0.586, so the floor for `bge` models is 0.62. Treat this as a corpus/model-specific heuristic, not a universal threshold. Override it with `COSINE_MIN` if your corpus behaves differently.
 
 ---
 
@@ -243,12 +249,13 @@ Proportional to a single-user localhost tool: no accounts, no OAuth, no
 multi-tenancy. What *is* enforced:
 
 - Binds to `127.0.0.1` by default; CORS is restricted to local origins
-- Extension allowlist, conservative MIME check, per-file size cap
+- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
 - Filenames sanitised to a bare name; stored paths use app-generated ids, so a
   crafted filename cannot escape `data/files/`
 - Bidirectional-override characters stripped from indexed text
 - User input never reaches an FTS5 `MATCH` expression unquoted
 - Request ids on every response; chunk bodies and API keys are never logged
+- LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 
 ---
 
@@ -262,7 +269,8 @@ multi-tenancy. What *is* enforced:
   have answered, and sometimes answer from thin evidence.
 - Brute-force vector scan degrades past roughly 100k chunks.
 - Indexing runs in-process. If the app is killed mid-index, the document is
-  marked `failed` on restart and needs a re-index.
+  marked `failed` on restart and needs a re-index. A durable background job
+  queue is intentionally not introduced for this single-process application.
 - No folder import yet: files are added individually or by multi-select. The
   ingest primitive (`IngestService.ingest_bytes`) is ready for it.
 - Retrieved passages are sent to an external LLM during Chat. See the privacy

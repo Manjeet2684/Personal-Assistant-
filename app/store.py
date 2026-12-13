@@ -171,6 +171,42 @@ class Store:
             rows = self.conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
+    def claim_reindex(self, document_id: str) -> bool:
+        """Atomically move a completed/failed document back to queued state.
+
+        A conditional update prevents concurrent reindex requests from queuing
+        multiple indexing tasks for the same document.
+        """
+        with self._lock:
+            cursor = self.conn.execute(
+                """
+                UPDATE documents
+                SET status = 'uploaded', error = NULL, chunk_count = 0, updated_at = ?
+                WHERE id = ? AND status IN ('ready', 'failed')
+                """,
+                (now_iso(), document_id),
+            )
+            self.conn.commit()
+            return cursor.rowcount == 1
+
+    def claim_failed_retry(self, document_id: str) -> bool:
+        """Atomically claim a failed document for a duplicate-upload retry.
+
+        Unlike claim_reindex, this only transitions failed documents. Concurrent
+        duplicate uploads therefore cannot enqueue more than one retry.
+        """
+        with self._lock:
+            cursor = self.conn.execute(
+                """
+                UPDATE documents
+                SET status = 'uploaded', error = NULL, chunk_count = 0, updated_at = ?
+                WHERE id = ? AND status = 'failed'
+                """,
+                (now_iso(), document_id),
+            )
+            self.conn.commit()
+            return cursor.rowcount == 1
+
     def set_status(
         self,
         document_id: str,

@@ -43,6 +43,16 @@ def test_reindex_rebuilds_chunks(client, state, default_space):
     assert state.store.count_chunks(document["id"]) == before
 
 
+def test_reindex_rejects_document_already_being_indexed(client, state, default_space):
+    document = upload_ready(client, "architecture.md", SAMPLE_MARKDOWN, default_space)
+    state.store.set_status(document["id"], "indexing")
+
+    response = client.post(f"/api/documents/{document['id']}/reindex")
+
+    assert response.status_code == 409
+    assert state.store.get_document(document["id"])["status"] == "indexing"
+
+
 def test_delete_removes_document_chunks_and_file(client, state, settings, default_space):
     document = upload_ready(client, "architecture.md", SAMPLE_MARKDOWN, default_space)
     stored = state.store.get_document(document["id"])["stored_path"]
@@ -129,3 +139,169 @@ def test_documents_can_be_filtered_by_space(client, default_space):
     in_other = client.get("/api/documents", params={"space_id": other}).json()["documents"]
 
     assert [d["original_name"] for d in in_other] == ["AegisGatewayFilter.java"]
+
+
+class TrackingUpload:
+    def __init__(self, content: bytes):
+        self.content = content
+        self.offset = 0
+        self.bytes_read = 0
+        self.read_sizes = []
+
+    async def read(self, size: int) -> bytes:
+        self.read_sizes.append(size)
+        chunk = self.content[self.offset : self.offset + size]
+        self.offset += len(chunk)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+def test_upload_reader_accepts_exact_limit_without_overreading():
+    import asyncio
+
+    from app.api.documents import _read_upload_limited
+
+    content = b"x" * 1024
+    upload_file = TrackingUpload(content)
+
+    result = asyncio.run(_read_upload_limited(upload_file, len(content)))
+
+    assert result == content
+    assert upload_file.bytes_read == len(content)
+
+
+def test_upload_reader_stops_after_one_byte_over_limit():
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.documents import _read_upload_limited
+
+    content = b"x" * 10_000
+    upload_file = TrackingUpload(content)
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(_read_upload_limited(upload_file, 1024))
+
+    assert raised.value.status_code == 413
+    assert upload_file.bytes_read == 1025
+
+
+def test_upload_reader_never_requests_more_than_configured_chunk_size():
+    import asyncio
+
+    from app.api.documents import _UPLOAD_READ_CHUNK_BYTES, _read_upload_limited
+
+    content = b"x" * (_UPLOAD_READ_CHUNK_BYTES * 2 + 17)
+    upload_file = TrackingUpload(content)
+
+    result = asyncio.run(_read_upload_limited(upload_file, len(content)))
+
+    assert result == content
+    assert max(upload_file.read_sizes) <= _UPLOAD_READ_CHUNK_BYTES
+
+
+def test_duplicate_upload_race_reuses_winning_document_and_cleans_loser_file(
+    client, state, settings, default_space, monkeypatch
+):
+    import sqlite3
+
+    from app.ingest.hashing import sha256_bytes
+
+    content = "# Race\\n\\nSame content."
+    winner = upload_ready(client, "winner.md", content, default_space)
+    digest = sha256_bytes(content.encode())
+    original_find = state.store.find_document_by_hash
+    original_create = state.store.create_document
+    lookups = 0
+
+    def racing_find(space_id, sha256):
+        nonlocal lookups
+        lookups += 1
+        if lookups == 1:
+            return None
+        return original_find(space_id, sha256)
+
+    def racing_create(**kwargs):
+        raise sqlite3.IntegrityError("simulated concurrent unique-hash winner")
+
+    monkeypatch.setattr(state.store, "find_document_by_hash", racing_find)
+    monkeypatch.setattr(state.store, "create_document", racing_create)
+
+    result = state.ingest.ingest_bytes(default_space, "loser.md", content.encode())
+
+    assert result.document["id"] == winner["id"]
+    assert result.reused is True
+    assert result.created is False
+    assert not list(settings.files_dir.glob("*/loser.md"))
+
+
+def test_failed_document_registration_removes_untracked_upload_file(
+    state, settings, default_space, monkeypatch
+):
+    def failed_create(**kwargs):
+        raise RuntimeError("simulated database write failure")
+
+    monkeypatch.setattr(state.store, "create_document", failed_create)
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="simulated database write failure"):
+        state.ingest.ingest_bytes(default_space, "orphan.md", b"# orphan\\n\\nbody")
+
+    assert not list(settings.files_dir.glob("*/orphan.md"))
+
+
+
+def test_duplicate_failed_upload_schedules_only_one_retry(
+    client, state, default_space, monkeypatch
+):
+    content = b"%PDF-1.4 not really a pdf"
+    first = upload(client, "broken.pdf", content, default_space)
+    document_id = first.json()["document"]["id"]
+    assert state.store.get_document(document_id)["status"] == "failed"
+
+    scheduled = []
+
+    def record_index(document_id):
+        scheduled.append(document_id)
+
+    monkeypatch.setattr(state.ingest, "index_document", record_index)
+
+    retry = upload(client, "broken.pdf", content, default_space)
+    assert retry.status_code == 202
+    assert retry.json()["indexing"] is True
+    assert scheduled == [document_id]
+
+    duplicate_retry = upload(client, "broken.pdf", content, default_space)
+    assert duplicate_retry.status_code == 202
+    # The document is already claimed/queued by the first retry, so the
+    # duplicate reports in-progress without scheduling a second worker.
+    assert duplicate_retry.json()["indexing"] is True
+    assert scheduled == [document_id]
+
+
+def test_duplicate_upload_does_not_schedule_second_index_while_first_is_pending(
+    client, state, default_space, monkeypatch
+):
+    content = b"# Pending\\n\\nSame content while indexing."
+    original = state.ingest.ingest_bytes(default_space, "pending.md", content)
+    assert original.created is True
+    assert original.document["status"] == "uploaded"
+
+    scheduled = []
+
+    def record_index(document_id):
+        scheduled.append(document_id)
+
+    monkeypatch.setattr(state.ingest, "index_document", record_index)
+
+    response = upload(client, "duplicate.md", content, default_space)
+    body = response.json()
+
+    assert response.status_code == 202
+    assert body["document"]["id"] == original.document["id"]
+    assert body["reused_existing_index"] is False
+    assert body["indexing"] is True
+    assert scheduled == []

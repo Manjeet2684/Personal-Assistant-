@@ -29,6 +29,21 @@ def load_dataset(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def ranking_metrics(retrieved: list[str], expected_files: list[str]) -> tuple[int, float, float]:
+    """Return hit@1, reciprocal rank of first expected source, and source recall."""
+    expected = set(expected_files)
+    if not expected:
+        return 0, 0.0, 0.0
+    first_rank = next(
+        (rank for rank, filename in enumerate(retrieved, start=1) if filename in expected),
+        None,
+    )
+    hit_at_1 = int(bool(retrieved) and retrieved[0] in expected)
+    reciprocal_rank = 1.0 / first_rank if first_rank is not None else 0.0
+    source_recall = len(expected.intersection(retrieved)) / len(expected)
+    return hit_at_1, reciprocal_rank, source_recall
+
+
 def index_corpus(state: AppState, corpus: Path) -> list[str]:
     space_id = state.default_space_id
     indexed = []
@@ -75,6 +90,8 @@ def main() -> int:
 
         hits_at_k = 0
         hits_at_3 = 0
+        hits_at_1 = 0
+        reciprocal_rank_total = 0.0
         recall_total = 0.0
         rows = []
 
@@ -84,12 +101,14 @@ def main() -> int:
             expected = set(item["expected_files"])
             hit = bool(expected & set(retrieved))
             hit3 = bool(expected & set(retrieved[:3]))
-            recall = len(expected & set(retrieved)) / len(expected) if expected else 0.0
+            hit1, reciprocal_rank, recall = ranking_metrics(retrieved, item["expected_files"])
 
             hits_at_k += hit
             hits_at_3 += hit3
+            hits_at_1 += hit1
+            reciprocal_rank_total += reciprocal_rank
             recall_total += recall
-            rows.append((item["id"], hit, hit3, recall, retrieved[:3]))
+            rows.append((item["id"], hit, hit3, hit1, reciprocal_rank, recall, retrieved[:3]))
 
         refusals = 0
         refusal_rows = []
@@ -105,10 +124,16 @@ def main() -> int:
 
         state.close()
 
-    print(f"{'question':<22}{'hit@' + str(args.k):<8}{'hit@3':<8}{'recall':<9}top results")
+    print(
+        f"{'question':<22}{'hit@' + str(args.k):<8}{'hit@3':<8}"
+        f"{'hit@1':<8}{'RR':<8}{'recall':<9}top results"
+    )
     print("-" * 88)
-    for item_id, hit, hit3, recall, top in rows:
-        print(f"{item_id:<22}{'yes' if hit else 'NO':<8}{'yes' if hit3 else 'no':<8}{recall:<9.2f}{', '.join(top)}")
+    for item_id, hit, hit3, hit1, reciprocal_rank, recall, top in rows:
+        print(
+            f"{item_id:<22}{'yes' if hit else 'NO':<8}{'yes' if hit3 else 'no':<8}"
+            f"{'yes' if hit1 else 'no':<8}{reciprocal_rank:<8.2f}{recall:<9.2f}{', '.join(top)}"
+        )
 
     print(f"\n{'no-answer question':<22}{'refused':<10}{'reason':<16}{'cos':<7}{'cov':<6}top results")
     print("-" * 88)
@@ -117,11 +142,15 @@ def main() -> int:
 
     hit_rate = hits_at_k / len(must_hit)
     hit3_rate = hits_at_3 / len(must_hit)
+    hit1_rate = hits_at_1 / len(must_hit)
+    mean_reciprocal_rank = reciprocal_rank_total / len(must_hit)
     source_recall = recall_total / len(must_hit)
     refusal_rate = refusals / len(no_answer) if no_answer else 1.0
 
     print(f"\nhit@{args.k}:            {hit_rate:.2f}  ({hits_at_k}/{len(must_hit)})")
     print(f"hit@3:            {hit3_rate:.2f}")
+    print(f"hit@1:            {hit1_rate:.2f}")
+    print(f"MRR@{args.k}:           {mean_reciprocal_rank:.2f}")
     print(f"source recall:    {source_recall:.2f}")
     print(f"refusal on no-answer questions: {refusal_rate:.2f}  ({refusals}/{len(no_answer)})")
 
