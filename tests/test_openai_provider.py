@@ -2,6 +2,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from openai import AsyncOpenAI as RealAsyncOpenAI
 
 from app.providers.base import ProviderError
 from app.providers.openai_llm import OpenAILLMProvider
@@ -72,8 +73,6 @@ async def test_missing_api_key_keeps_actionable_configuration_error():
 @pytest.mark.asyncio
 async def test_sdk_retries_transient_server_error_once_with_mock_transport(monkeypatch):
     import httpx
-    from openai import AsyncOpenAI
-
     attempts = 0
 
     def handler(request):
@@ -95,7 +94,7 @@ async def test_sdk_retries_transient_server_error_once_with_mock_transport(monke
     def factory(**kwargs):
         kwargs["base_url"] = "https://provider.test/v1"
         kwargs["http_client"] = http_client
-        client = AsyncOpenAI(**kwargs)
+        client = RealAsyncOpenAI(**kwargs)
         clients.append(client)
         return client
 
@@ -137,7 +136,7 @@ async def test_sdk_retries_read_timeout_once_with_mock_transport(monkeypatch):
     def factory(**kwargs):
         kwargs["base_url"] = "https://provider.test/v1"
         kwargs["http_client"] = http_client
-        return AsyncOpenAI(**kwargs)
+        return RealAsyncOpenAI(**kwargs)
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=factory))
     provider = OpenAILLMProvider(api_key="test-key", model="test-model")
