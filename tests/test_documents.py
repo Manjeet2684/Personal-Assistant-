@@ -190,3 +190,54 @@ def test_upload_reader_never_requests_more_than_configured_chunk_size():
 
     assert result == content
     assert max(upload_file.read_sizes) <= _UPLOAD_READ_CHUNK_BYTES
+
+
+def test_duplicate_upload_race_reuses_winning_document_and_cleans_loser_file(
+    client, state, settings, default_space, monkeypatch
+):
+    import sqlite3
+
+    from app.ingest.hashing import sha256_bytes
+
+    content = "# Race\\n\\nSame content."
+    winner = upload_ready(client, "winner.md", content, default_space)
+    digest = sha256_bytes(content.encode())
+    original_find = state.store.find_document_by_hash
+    original_create = state.store.create_document
+    lookups = 0
+
+    def racing_find(space_id, sha256):
+        nonlocal lookups
+        lookups += 1
+        if lookups == 1:
+            return None
+        return original_find(space_id, sha256)
+
+    def racing_create(**kwargs):
+        raise sqlite3.IntegrityError("simulated concurrent unique-hash winner")
+
+    monkeypatch.setattr(state.store, "find_document_by_hash", racing_find)
+    monkeypatch.setattr(state.store, "create_document", racing_create)
+
+    result = state.ingest.ingest_bytes(default_space, "loser.md", content.encode())
+
+    assert result.document["id"] == winner["id"]
+    assert result.reused is True
+    assert result.created is False
+    assert not list(settings.files_dir.glob("*/loser.md"))
+
+
+def test_failed_document_registration_removes_untracked_upload_file(
+    state, settings, default_space, monkeypatch
+):
+    def failed_create(**kwargs):
+        raise RuntimeError("simulated database write failure")
+
+    monkeypatch.setattr(state.store, "create_document", failed_create)
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="simulated database write failure"):
+        state.ingest.ingest_bytes(default_space, "orphan.md", b"# orphan\\n\\nbody")
+
+    assert not list(settings.files_dir.glob("*/orphan.md"))
