@@ -93,11 +93,9 @@ async def test_sdk_retries_transient_server_error_once_with_mock_transport(monke
     clients = []
 
     def factory(**kwargs):
-        client = AsyncOpenAI(
-            **kwargs,
-            base_url="https://provider.test/v1",
-            http_client=http_client,
-        )
+        kwargs["base_url"] = "https://provider.test/v1"
+        kwargs["http_client"] = http_client
+        client = AsyncOpenAI(**kwargs)
         clients.append(client)
         return client
 
@@ -137,11 +135,9 @@ async def test_sdk_retries_read_timeout_once_with_mock_transport(monkeypatch):
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
     def factory(**kwargs):
-        return AsyncOpenAI(
-            **kwargs,
-            base_url="https://provider.test/v1",
-            http_client=http_client,
-        )
+        kwargs["base_url"] = "https://provider.test/v1"
+        kwargs["http_client"] = http_client
+        return AsyncOpenAI(**kwargs)
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=factory))
     provider = OpenAILLMProvider(api_key="test-key", model="test-model")
