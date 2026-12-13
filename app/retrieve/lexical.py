@@ -39,20 +39,21 @@ def content_terms(query: str) -> list[str]:
     return list(dict.fromkeys(terms))
 
 
+def term_is_present(term: str, text: str) -> bool:
+    """Match a content term using the same exact/prefix rule as retrieval coverage."""
+    haystack = set(_TOKEN.findall(text.lower()))
+    if term in haystack:
+        return True
+    return len(term) >= PREFIX_MATCH_LENGTH and any(
+        word.startswith(term) or term.startswith(word)
+        for word in haystack
+        if len(word) >= PREFIX_MATCH_LENGTH
+    )
+
+
 def term_coverage(query_terms: list[str], text: str) -> float:
     """Fraction of the question's content terms present in the text."""
     if not query_terms:
         return 0.0
-    haystack = set(_TOKEN.findall(text.lower()))
-    matched = 0
-    for term in query_terms:
-        if term in haystack:
-            matched += 1
-        elif len(term) >= PREFIX_MATCH_LENGTH and any(
-            word.startswith(term) or term.startswith(word)
-            for word in haystack
-            if len(word) >= PREFIX_MATCH_LENGTH
-        ):
-            # Cheap stand-in for stemming: "expose" should match "exposes".
-            matched += 1
+    matched = sum(term_is_present(term, text) for term in query_terms)
     return matched / len(query_terms)
