@@ -276,7 +276,9 @@ def test_duplicate_failed_upload_schedules_only_one_retry(
 
     duplicate_retry = upload(client, "broken.pdf", content, default_space)
     assert duplicate_retry.status_code == 202
-    assert duplicate_retry.json()["indexing"] is False
+    # The document is already claimed/queued by the first retry, so the
+    # duplicate reports in-progress without scheduling a second worker.
+    assert duplicate_retry.json()["indexing"] is True
     assert scheduled == [document_id]
 
 
