@@ -7,7 +7,7 @@ It does not prove that a cited passage semantically supports the nearby claim.
 from dataclasses import dataclass
 import re
 
-_CITATION = re.compile(r"\\[([0-9a-f]{6})\\]")
+_CITATION = re.compile(r"\[([0-9a-f]{6})\]")
 
 
 @dataclass(frozen=True)
