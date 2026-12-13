@@ -176,3 +176,17 @@ def test_upload_reader_stops_after_one_byte_over_limit():
 
     assert raised.value.status_code == 413
     assert upload_file.bytes_read == 1025
+
+
+def test_upload_reader_never_requests_more_than_configured_chunk_size():
+    import asyncio
+
+    from app.api.documents import _UPLOAD_READ_CHUNK_BYTES, _read_upload_limited
+
+    content = b"x" * (_UPLOAD_READ_CHUNK_BYTES * 2 + 17)
+    upload_file = TrackingUpload(content)
+
+    result = asyncio.run(_read_upload_limited(upload_file, len(content)))
+
+    assert result == content
+    assert max(upload_file.read_sizes) <= _UPLOAD_READ_CHUNK_BYTES
