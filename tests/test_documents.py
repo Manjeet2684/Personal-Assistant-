@@ -241,3 +241,29 @@ def test_failed_document_registration_removes_untracked_upload_file(
         state.ingest.ingest_bytes(default_space, "orphan.md", b"# orphan\\n\\nbody")
 
     assert not list(settings.files_dir.glob("*/orphan.md"))
+
+
+
+def test_duplicate_upload_does_not_schedule_second_index_while_first_is_pending(
+    client, state, default_space, monkeypatch
+):
+    content = b"# Pending\\n\\nSame content while indexing."
+    original = state.ingest.ingest_bytes(default_space, "pending.md", content)
+    assert original.created is True
+    assert original.document["status"] == "uploaded"
+
+    scheduled = []
+
+    def record_index(document_id):
+        scheduled.append(document_id)
+
+    monkeypatch.setattr(state.ingest, "index_document", record_index)
+
+    response = upload(client, "duplicate.md", content, default_space)
+    body = response.json()
+
+    assert response.status_code == 202
+    assert body["document"]["id"] == original.document["id"]
+    assert body["reused_existing_index"] is False
+    assert body["indexing"] is True
+    assert scheduled == []
