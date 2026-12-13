@@ -43,6 +43,16 @@ def test_reindex_rebuilds_chunks(client, state, default_space):
     assert state.store.count_chunks(document["id"]) == before
 
 
+def test_reindex_rejects_document_already_being_indexed(client, state, default_space):
+    document = upload_ready(client, "architecture.md", SAMPLE_MARKDOWN, default_space)
+    state.store.set_status(document["id"], "indexing")
+
+    response = client.post(f"/api/documents/{document['id']}/reindex")
+
+    assert response.status_code == 409
+    assert state.store.get_document(document["id"])["status"] == "indexing"
+
+
 def test_delete_removes_document_chunks_and_file(client, state, settings, default_space):
     document = upload_ready(client, "architecture.md", SAMPLE_MARKDOWN, default_space)
     stored = state.store.get_document(document["id"])["stored_path"]
