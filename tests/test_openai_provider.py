@@ -67,3 +67,125 @@ async def test_missing_api_key_keeps_actionable_configuration_error():
 
     with pytest.raises(ProviderError, match="OPENAI_API_KEY is not set"):
         await provider.complete(system="system", user="question")
+
+
+@pytest.mark.asyncio
+async def test_sdk_retries_transient_server_error_once_with_mock_transport(monkeypatch):
+    import httpx
+    from openai import AsyncOpenAI
+
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, json={"error": {"message": "temporary outage"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "recovered response"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+            },
+        )
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    clients = []
+
+    def factory(**kwargs):
+        client = AsyncOpenAI(
+            **kwargs,
+            base_url="https://provider.test/v1",
+            http_client=http_client,
+        )
+        clients.append(client)
+        return client
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=factory))
+    provider = OpenAILLMProvider(api_key="test-key", model="test-model")
+
+    try:
+        result = await provider.complete(system="system", user="question")
+    finally:
+        await http_client.aclose()
+
+    assert attempts == 2
+    assert result.text == "recovered response"
+    assert len(clients) == 1
+
+
+@pytest.mark.asyncio
+async def test_sdk_retries_read_timeout_once_with_mock_transport(monkeypatch):
+    import httpx
+    from openai import AsyncOpenAI
+
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ReadTimeout("simulated read timeout", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "recovered after timeout"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    def factory(**kwargs):
+        return AsyncOpenAI(
+            **kwargs,
+            base_url="https://provider.test/v1",
+            http_client=http_client,
+        )
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=factory))
+    provider = OpenAILLMProvider(api_key="test-key", model="test-model")
+
+    try:
+        result = await provider.complete(system="system", user="question")
+    finally:
+        await http_client.aclose()
+
+    assert attempts == 2
+    assert result.text == "recovered after timeout"
+
+
+@pytest.mark.asyncio
+async def test_sdk_stops_after_configured_retry_budget(monkeypatch):
+    import httpx
+    from openai import AsyncOpenAI
+
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(503, json={"error": {"message": "still unavailable"}})
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    def factory(**kwargs):
+        return AsyncOpenAI(
+            **kwargs,
+            base_url="https://provider.test/v1",
+            http_client=http_client,
+        )
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=factory))
+    provider = OpenAILLMProvider(api_key="test-key", model="test-model")
+
+    try:
+        with pytest.raises(ProviderError) as raised:
+            await provider.complete(system="system", user="question")
+    finally:
+        await http_client.aclose()
+
+    assert attempts == 2
+    assert str(raised.value) == (
+        "LLM provider request failed. Check provider availability and configuration."
+    )
