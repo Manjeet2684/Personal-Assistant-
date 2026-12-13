@@ -109,7 +109,11 @@ def reindex_document(
     document = state.store.get_document(document_id)
     if not document:
         raise HTTPException(status_code=404, detail="Document not found.")
-    state.store.set_status(document_id, "uploaded", chunk_count=0)
+    if not state.store.claim_reindex(document_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Document is already queued/indexing or cannot be re-indexed in its current state.",
+        )
     background.add_task(state.ingest.index_document, document_id)
     return {"document_id": document_id, "indexing": True}
 
