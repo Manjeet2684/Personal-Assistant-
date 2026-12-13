@@ -6,6 +6,7 @@ an unchanged file is free: no parsing, no embedding, no new rows.
 
 import logging
 import shutil
+import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,29 +51,47 @@ class IngestService:
         digest = sha256_bytes(data)
         existing = self.store.find_document_by_hash(space_id, digest)
         if existing:
-            # Identical bytes already in this space: reuse the index as-is.
-            if existing["status"] == "ready":
-                logger.info("skipping re-index of unchanged document %s", existing["id"])
-                return IngestResult(document=existing, created=False, reused=True)
-            return IngestResult(document=existing, created=False, reused=False)
+            return self._existing_result(existing)
 
         document_id = new_id()
         target_dir = document_dir(self.settings.files_dir, document_id)
-        target_dir.mkdir(parents=True, exist_ok=True)
         stored_path = target_dir / safe_name
-        stored_path.write_bytes(data)
 
-        document = self.store.create_document(
-            document_id=document_id,
-            space_id=space_id,
-            original_name=safe_name,
-            stored_path=str(stored_path),
-            ext=Path(safe_name).suffix.lower(),
-            mime=content_type or guess_mime(safe_name),
-            size_bytes=len(data),
-            sha256=digest,
-        )
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            stored_path.write_bytes(data)
+            document = self.store.create_document(
+                document_id=document_id,
+                space_id=space_id,
+                original_name=safe_name,
+                stored_path=str(stored_path),
+                ext=Path(safe_name).suffix.lower(),
+                mime=content_type or guess_mime(safe_name),
+                size_bytes=len(data),
+                sha256=digest,
+            )
+        except sqlite3.IntegrityError:
+            # Another request may have registered the same content after our
+            # initial hash lookup. Remove this request's file and reuse the
+            # winning row rather than surfacing a duplicate-upload 500.
+            self._remove_files(document_id)
+            existing = self.store.find_document_by_hash(space_id, digest)
+            if existing:
+                return self._existing_result(existing)
+            raise
+        except Exception:
+            # A failed database write must not leave an untracked file behind.
+            self._remove_files(document_id)
+            raise
+
         return IngestResult(document=document, created=True, reused=False)
+
+    @staticmethod
+    def _existing_result(existing: dict) -> IngestResult:
+        ready = existing["status"] == "ready"
+        if ready:
+            logger.info("skipping re-index of unchanged document %s", existing["id"])
+        return IngestResult(document=existing, created=False, reused=ready)
 
     # --- indexing ---------------------------------------------------------
 
