@@ -196,6 +196,14 @@ hallucination.
 .\.venv\Scripts\python scripts\eval_retrieval.py --fake # offline
 ```
 
+
+Real local ONNX performance is measured separately (this downloads the configured model on first use):
+
+```powershell
+.\.venv\Scripts\python scripts\benchmark_onnx.py --iterations 30 --batch-size 16
+```
+
+The ONNX benchmark reports model-load time, first-query inference, steady-state query embedding, passage-batch latency and throughput, per-file ingestion/indexing, and warm hybrid-retrieval latency. It uses the actual FastEmbed model on the machine running the command; it is intentionally not part of CI because CI should remain deterministic and should not download/cache a large model. The ordinary `benchmark.py` remains the fast fake-provider microbenchmark.
 Tests, offline retrieval evaluation and verification use deterministic fake providers, so **no LLM is ever
 called** and nothing costs money. The synthetic benchmark also uses fake embeddings; it reports local application/SQLite overhead only, not real-model performance. `verify.py` starts a real uvicorn process and
 drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete,
