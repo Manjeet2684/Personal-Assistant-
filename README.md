@@ -54,8 +54,7 @@ cd web; npm install; npm run build; cd ..
 Or just run `.\scripts\run.ps1`, which builds the UI if needed and starts the
 server. Open <http://127.0.0.1:8000>.
 
-The first question or upload downloads the embedding model (~80 MB) once. After
-that the app works offline apart from the LLM call.
+The embedding model is downloaded on first use (about 80 MB for the default model) and cached locally. Search and indexing then use local inference. Chat still contacts the configured LLM endpoint unless you configure a local OpenAI-compatible endpoint.
 
 ### Docker
 
@@ -134,8 +133,7 @@ FastAPI  ──  ingest ── parsers ── chunkers ── embeddings (local 
   LLM provider  ← question + retrieved chunks only
 ```
 
-One process, one SQLite file, no external services. Typical steady-state memory
-is 400-700 MB, most of it the embedding model.
+One application process and one SQLite database; no separate database, queue, or vector-database service is required. Local ONNX inference handles embeddings. Chat can use an external LLM endpoint (OpenAI by default), or a local OpenAI-compatible endpoint. Memory use depends on the embedding model, runtime, corpus, and host machine; measure it on the target machine rather than relying on a fixed estimate.
 
 ### Why SQLite instead of a vector database
 
@@ -152,13 +150,14 @@ app/
   api/          health, spaces, documents, search, chat
   ingest/       service, parsers/, chunkers/, hashing
   retrieve/     hybrid (RRF), lexical coverage, grounding gate
-  generate/     prompts, citations, chat orchestration
+  generate/     prompts, citation mapping/evaluation, answer-support and refusal checks
   providers/    LLMProvider / EmbeddingProvider + openai, fastembed, fake
   store.py      all SQLite access
   state.py      composition root
 web/            React UI (built into app/static)
-eval/           frozen retrieval evaluation set
-scripts/        verify.py, eval_retrieval.py, benchmark.py, run.ps1
+eval/           frozen retrieval evaluation dataset and sample corpus
+scripts/        verify.py, eval_retrieval.py, eval_refusals.py, benchmark.py,
+                benchmark_onnx.py, run.ps1
 samples/        demo knowledge base
 ```
 
@@ -204,10 +203,9 @@ Real local ONNX performance is measured separately (this downloads the configure
 ```
 
 The ONNX benchmark reports model-load time, first-query inference, steady-state query embedding, passage-batch latency and throughput, per-file ingestion/indexing, and warm hybrid-retrieval latency. It uses the actual FastEmbed model on the machine running the command; it is intentionally not part of CI because CI should remain deterministic and should not download/cache a large model. The ordinary `benchmark.py` remains the fast fake-provider microbenchmark.
-Tests, offline retrieval evaluation and verification use deterministic fake providers, so **no LLM is ever
-called** and nothing costs money. The synthetic benchmark also uses fake embeddings; it reports local application/SQLite overhead only, not real-model performance. `verify.py` starts a real uvicorn process and
-drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete,
-reject malformed input, and treat an injected document as data.
+The automated test suite, offline retrieval evaluation, refusal evaluation, synthetic benchmark, and HTTP verification use deterministic fake providers, so **no live LLM API calls are made**. The synthetic benchmark also uses fake embeddings; it reports local application/SQLite overhead only, not real-model performance. `verify.py` starts a real uvicorn process and drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete, reject malformed input, and treat an injected document as data.
+
+`app/generate/answer_support.py` provides a lexical answer-term coverage metric for offline analysis. It is a transparent proxy, **not** semantic entailment or a runtime safety gate: paraphrases may score poorly, and copied terms may score well without being supported logically. `app/generate/citation_eval.py` checks citation-ID validity and expected-source coverage; it does not prove that the cited passage supports the adjacent claim. Refusal evaluation checks evidence-gate behaviour, the standard refusal, absence of sources, and zero LLM calls for the frozen no-answer questions; it does not evaluate the semantic truth of generated answers.
 
 `eval/dataset.json` is a frozen set of 12 questions over `samples/`: 9 with a
 known source and 3 with no answer in the corpus. The metrics below are the
@@ -222,9 +220,7 @@ revision has been re-benchmarked:
 | source recall | 0.94 |
 | refusal on unanswerable questions | 3/3 |
 
-The similarity floor was calibrated from this run: unanswerable questions peaked
-at cosine 0.586, so the floor for `bge` models is 0.62. Override it with
-`COSINE_MIN` if your corpus behaves differently.
+The similarity floor was calibrated from this historical run: unanswerable questions peaked at cosine 0.586, so the floor for `bge` models is 0.62. Treat this as a corpus/model-specific heuristic, not a universal threshold. Override it with `COSINE_MIN` if your corpus behaves differently.
 
 ---
 
