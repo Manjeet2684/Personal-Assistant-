@@ -158,7 +158,7 @@ app/
   state.py      composition root
 web/            React UI (built into app/static)
 eval/           frozen retrieval evaluation set
-scripts/        verify.py, eval_retrieval.py, run.ps1
+scripts/        verify.py, eval_retrieval.py, benchmark.py, run.ps1
 samples/        demo knowledge base
 ```
 
@@ -196,8 +196,8 @@ hallucination.
 .\.venv\Scripts\python scripts\eval_retrieval.py --fake # offline
 ```
 
-Tests and verification use deterministic fake providers, so **no LLM is ever
-called** and nothing costs money. `verify.py` starts a real uvicorn process and
+Tests, offline retrieval evaluation and verification use deterministic fake providers, so **no LLM is ever
+called** and nothing costs money. The synthetic benchmark also uses fake embeddings; it reports local application/SQLite overhead only, not real-model performance. `verify.py` starts a real uvicorn process and
 drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete,
 reject malformed input, and treat an injected document as data.
 
@@ -245,13 +245,12 @@ Proportional to a single-user localhost tool: no accounts, no OAuth, no
 multi-tenancy. What *is* enforced:
 
 - Binds to `127.0.0.1` by default; CORS is restricted to local origins
-- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
+- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
 - Filenames sanitised to a bare name; stored paths use app-generated ids, so a
   crafted filename cannot escape `data/files/`
 - Bidirectional-override characters stripped from indexed text
 - User input never reaches an FTS5 `MATCH` expression unquoted
 - Request ids on every response; chunk bodies and API keys are never logged
-- LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 - LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 
 ---
@@ -266,7 +265,8 @@ multi-tenancy. What *is* enforced:
   have answered, and sometimes answer from thin evidence.
 - Brute-force vector scan degrades past roughly 100k chunks.
 - Indexing runs in-process. If the app is killed mid-index, the document is
-  marked `failed` on restart and needs a re-index.
+  marked `failed` on restart and needs a re-index. A durable background job
+  queue is intentionally not introduced for this single-process application.
 - No folder import yet: files are added individually or by multi-select. The
   ingest primitive (`IngestService.ingest_bytes`) is ready for it.
 - Retrieved passages are sent to an external LLM during Chat. See the privacy
