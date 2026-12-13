@@ -254,6 +254,32 @@ def test_failed_document_registration_removes_untracked_upload_file(
 
 
 
+def test_duplicate_failed_upload_schedules_only_one_retry(
+    client, state, default_space, monkeypatch
+):
+    content = b"%PDF-1.4 not really a pdf"
+    first = upload(client, "broken.pdf", content, default_space)
+    document_id = first.json()["document"]["id"]
+    assert state.store.get_document(document_id)["status"] == "failed"
+
+    scheduled = []
+
+    def record_index(document_id):
+        scheduled.append(document_id)
+
+    monkeypatch.setattr(state.ingest, "index_document", record_index)
+
+    retry = upload(client, "broken.pdf", content, default_space)
+    assert retry.status_code == 202
+    assert retry.json()["indexing"] is True
+    assert scheduled == [document_id]
+
+    duplicate_retry = upload(client, "broken.pdf", content, default_space)
+    assert duplicate_retry.status_code == 202
+    assert duplicate_retry.json()["indexing"] is False
+    assert scheduled == [document_id]
+
+
 def test_duplicate_upload_does_not_schedule_second_index_while_first_is_pending(
     client, state, default_space, monkeypatch
 ):
