@@ -68,14 +68,19 @@ async def upload_document(
     except UploadRejected as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    if not result.reused:
+    # A duplicate may arrive while the original document is still queued or
+    # indexing. Do not enqueue the same document a second time. Failed
+    # documents remain retryable through a duplicate upload.
+    should_index = result.created or result.document["status"] == "failed"
+    if should_index:
         background.add_task(state.ingest.index_document, result.document["id"])
 
     document = state.store.get_document(result.document["id"]) or result.document
+    is_indexing = should_index or document["status"] in {"uploaded", "parsing", "indexing"}
     return {
         "document": _public(document),
         "reused_existing_index": result.reused,
-        "indexing": not result.reused,
+        "indexing": is_indexing,
     }
 
 
