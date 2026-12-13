@@ -71,7 +71,11 @@ async def upload_document(
     # A duplicate may arrive while the original document is still queued or
     # indexing. Do not enqueue the same document a second time. Failed
     # documents remain retryable through a duplicate upload.
-    should_index = result.created or result.document["status"] == "failed"
+    should_index = result.created
+    if not should_index and result.document["status"] == "failed":
+        # Multiple duplicate uploads can observe the same failed snapshot.
+        # Claim the failed state atomically so only one request schedules retry.
+        should_index = state.store.claim_failed_retry(result.document["id"])
     if should_index:
         background.add_task(state.ingest.index_document, result.document["id"])
 
