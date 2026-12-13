@@ -190,7 +190,7 @@ hallucination.
 ## Testing, evaluation, verification
 
 ```powershell
-.\.venv\Scripts\python -m pytest              # 68 tests, no network
+.\.venv\Scripts\python -m pytest              # deterministic automated test suite, no network
 .\.venv\Scripts\python scripts\verify.py      # 39 end-to-end checks
 .\.venv\Scripts\python scripts\eval_retrieval.py        # real embedding model
 .\.venv\Scripts\python scripts\eval_retrieval.py --fake # offline
@@ -202,8 +202,10 @@ drives the HTTP API: upload, index, search, cite, refuse, deduplicate, delete,
 reject malformed input, and treat an injected document as data.
 
 `eval/dataset.json` is a frozen set of 12 questions over `samples/`: 9 with a
-known source and 3 with no answer in the corpus. Current results with
-`bge-small-en-v1.5`:
+known source and 3 with no answer in the corpus. The metrics below are the
+recorded reference results from the original evaluation run with
+`bge-small-en-v1.5`; they are historical, not a claim that every later code
+revision has been re-benchmarked:
 
 | Metric | Value |
 | --- | --- |
@@ -243,12 +245,13 @@ Proportional to a single-user localhost tool: no accounts, no OAuth, no
 multi-tenancy. What *is* enforced:
 
 - Binds to `127.0.0.1` by default; CORS is restricted to local origins
-- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
+- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
 - Filenames sanitised to a bare name; stored paths use app-generated ids, so a
   crafted filename cannot escape `data/files/`
 - Bidirectional-override characters stripped from indexed text
 - User input never reaches an FTS5 `MATCH` expression unquoted
 - Request ids on every response; chunk bodies and API keys are never logged
+- LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 - LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 
 ---
