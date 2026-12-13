@@ -6,6 +6,26 @@ from app.state import AppState
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
+_UPLOAD_READ_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Read an upload incrementally and stop as soon as it exceeds its limit."""
+    data = bytearray()
+    while True:
+        # Read at most one byte beyond the remaining allowance. This bounds
+        # memory use to max_bytes + 1, independent of the client file size.
+        remaining_with_probe = max_bytes - len(data) + 1
+        chunk = await file.read(min(_UPLOAD_READ_CHUNK_BYTES, remaining_with_probe))
+        if not chunk:
+            return bytes(data)
+        if len(data) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit.",
+            )
+        data.extend(chunk)
+
 
 def _public(document: dict) -> dict:
     fields = (
@@ -35,7 +55,10 @@ async def upload_document(
     space_id: str | None = Form(default=None),
     state: AppState = Depends(get_state),
 ) -> dict:
-    data = await file.read()
+    try:
+        data = await _read_upload_limited(file, state.settings.max_upload_bytes)
+    finally:
+        await file.close()
     target_space = space_id or state.default_space_id
 
     try:
