@@ -25,6 +25,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
       - run: python scripts/eval_retrieval.py --fake
+      - run: python scripts/eval_refusals.py
       - run: python scripts/benchmark.py --iterations 5
       - run: python scripts/verify.py
 
