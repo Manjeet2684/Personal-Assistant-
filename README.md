@@ -243,12 +243,13 @@ Proportional to a single-user localhost tool: no accounts, no OAuth, no
 multi-tenancy. What *is* enforced:
 
 - Binds to `127.0.0.1` by default; CORS is restricted to local origins
-- Extension allowlist, conservative MIME check, per-file size cap
+- Extension allowlist, conservative MIME check, per-file size cap; HTTP uploads are read in bounded chunks and rejected as soon as the configured limit is exceeded
 - Filenames sanitised to a bare name; stored paths use app-generated ids, so a
   crafted filename cannot escape `data/files/`
 - Bidirectional-override characters stripped from indexed text
 - User input never reaches an FTS5 `MATCH` expression unquoted
 - Request ids on every response; chunk bodies and API keys are never logged
+- LLM requests use a bounded timeout and a limited SDK retry; upstream exception details are not returned to API clients
 
 ---
 
