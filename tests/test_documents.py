@@ -129,3 +129,50 @@ def test_documents_can_be_filtered_by_space(client, default_space):
     in_other = client.get("/api/documents", params={"space_id": other}).json()["documents"]
 
     assert [d["original_name"] for d in in_other] == ["AegisGatewayFilter.java"]
+
+
+class TrackingUpload:
+    def __init__(self, content: bytes):
+        self.content = content
+        self.offset = 0
+        self.bytes_read = 0
+        self.read_sizes = []
+
+    async def read(self, size: int) -> bytes:
+        self.read_sizes.append(size)
+        chunk = self.content[self.offset : self.offset + size]
+        self.offset += len(chunk)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+def test_upload_reader_accepts_exact_limit_without_overreading():
+    import asyncio
+
+    from app.api.documents import _read_upload_limited
+
+    content = b"x" * 1024
+    upload_file = TrackingUpload(content)
+
+    result = asyncio.run(_read_upload_limited(upload_file, len(content)))
+
+    assert result == content
+    assert upload_file.bytes_read == len(content)
+
+
+def test_upload_reader_stops_after_one_byte_over_limit():
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.documents import _read_upload_limited
+
+    content = b"x" * 10_000
+    upload_file = TrackingUpload(content)
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(_read_upload_limited(upload_file, 1024))
+
+    assert raised.value.status_code == 413
+    assert upload_file.bytes_read == 1025
