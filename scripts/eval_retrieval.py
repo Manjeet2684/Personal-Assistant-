@@ -124,7 +124,10 @@ def main() -> int:
 
         state.close()
 
-    print(f"{'question':<22}{'hit@' + str(args.k):<8}{'hit@3':<8}{'recall':<9}top results")
+    print(
+        f"{'question':<22}{'hit@' + str(args.k):<8}{'hit@3':<8}"
+        f"{'hit@1':<8}{'RR':<8}{'recall':<9}top results"
+    )
     print("-" * 88)
     for item_id, hit, hit3, hit1, reciprocal_rank, recall, top in rows:
         print(
