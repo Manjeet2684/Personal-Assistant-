@@ -8,7 +8,7 @@ well without being logically entailed.
 
 from dataclasses import dataclass
 
-from app.retrieve.lexical import content_terms, term_coverage
+from app.retrieve.lexical import content_terms, term_coverage, term_is_present
 
 
 @dataclass(frozen=True)
@@ -25,9 +25,8 @@ def evaluate_answer_support(answer: str, evidence: str) -> AnswerSupport:
     if not terms:
         return AnswerSupport((), (), (), 0.0)
 
-    evidence_terms = set(content_terms(evidence))
-    supported = tuple(term for term in terms if term in evidence_terms)
-    unsupported = tuple(term for term in terms if term not in evidence_terms)
+    supported = tuple(term for term in terms if term_is_present(term, evidence))
+    unsupported = tuple(term for term in terms if not term_is_present(term, evidence))
     return AnswerSupport(
         answer_terms=tuple(terms),
         supported_terms=supported,
